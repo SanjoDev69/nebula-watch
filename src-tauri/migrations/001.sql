@@ -1,0 +1,32 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE categories(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL);
+CREATE TABLE applications(id INTEGER PRIMARY KEY, identity TEXT NOT NULL UNIQUE, name TEXT NOT NULL, executable TEXT NOT NULL DEFAULT '', category_id INTEGER REFERENCES categories(id), excluded INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE projects(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL DEFAULT '#9275ff', description TEXT NOT NULL DEFAULT '');
+CREATE TABLE project_assignments(app_id INTEGER NOT NULL REFERENCES applications(id) ON DELETE CASCADE, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, PRIMARY KEY(app_id,project_id));
+CREATE TABLE activity_labels(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+CREATE TABLE sessions(id INTEGER PRIMARY KEY, app_id INTEGER NOT NULL REFERENCES applications(id), pid INTEGER, executable TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '', start INTEGER NOT NULL, end INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 0 CHECK(active>=0), idle INTEGER NOT NULL DEFAULT 0 CHECK(idle>=0), category_id INTEGER REFERENCES categories(id), project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL, label_id INTEGER REFERENCES activity_labels(id), source TEXT NOT NULL, external_key TEXT UNIQUE, CHECK(end>=start));
+CREATE INDEX sessions_start_end ON sessions(start,end);
+CREATE INDEX sessions_app_start ON sessions(app_id,start);
+CREATE INDEX sessions_project_start ON sessions(project_id,start);
+CREATE INDEX sessions_category_start ON sessions(category_id,start);
+CREATE TABLE gaming_sessions(id INTEGER PRIMARY KEY, session_id INTEGER UNIQUE REFERENCES sessions(id) ON DELETE CASCADE, steam_id TEXT, title TEXT NOT NULL);
+CREATE TABLE steam_stats(steam_id TEXT PRIMARY KEY, title TEXT NOT NULL, minutes INTEGER NOT NULL, recent_minutes INTEGER NOT NULL, last_played INTEGER, updated INTEGER NOT NULL);
+CREATE TABLE dashboards(id INTEGER PRIMARY KEY, name TEXT NOT NULL, config TEXT NOT NULL);
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE tasks(id INTEGER PRIMARY KEY, title TEXT NOT NULL, notes TEXT NOT NULL DEFAULT '', due INTEGER, priority TEXT NOT NULL DEFAULT 'Normal', done INTEGER NOT NULL DEFAULT 0, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL);
+CREATE TABLE calendar_events(id INTEGER PRIMARY KEY, title TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, notes TEXT NOT NULL DEFAULT '', reminder INTEGER, notified INTEGER NOT NULL DEFAULT 0, source_key TEXT UNIQUE, CHECK(end>start));
+CREATE INDEX calendar_start ON calendar_events(start);
+CREATE TABLE focus_sessions(id INTEGER PRIMARY KEY, start INTEGER NOT NULL, end INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '', seconds INTEGER NOT NULL);
+CREATE TABLE notices(id INTEGER PRIMARY KEY, message TEXT NOT NULL, created INTEGER NOT NULL, read INTEGER NOT NULL DEFAULT 0, dedup TEXT UNIQUE);
+INSERT INTO categories(name,color) VALUES ('Coding','#6684ff'),('Gaming','#a46bff'),('Research','#39c8d4'),('Communication','#f06ab7'),('Productivity','#29c6a3'),('Other','#8994b2');
+
+INSERT INTO activity_labels(name) VALUES ('Coding'),('Debugging'),('Research'),('Documentation'),('Building/testing'),('Other');
+INSERT INTO settings(key,value) VALUES ('tracking','false'),('source','auto'),('break_minutes','90'),('title_tracking','true'),('idle_seconds','300');
+PRAGMA user_version=1;
+CREATE TABLE focus_runs(id INTEGER PRIMARY KEY, start INTEGER NOT NULL, planned_end INTEGER NOT NULL, title TEXT NOT NULL, finished INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE calendar_feeds(id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, updated INTEGER NOT NULL DEFAULT 0);
+
+CREATE INDEX sessions_end_start ON sessions(end,start);
+CREATE TABLE legacy_imports(key TEXT PRIMARY KEY);
+CREATE TABLE web_activity(id INTEGER PRIMARY KEY, browser TEXT NOT NULL, domain TEXT NOT NULL, url TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, end INTEGER NOT NULL, seconds INTEGER NOT NULL, source TEXT NOT NULL, external_key TEXT NOT NULL UNIQUE);
+CREATE INDEX web_activity_start_end ON web_activity(start,end);

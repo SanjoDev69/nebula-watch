@@ -1,0 +1,1 @@
+{"uuid":"nebulatrack-sensor@nebulatrack.org","name":"NebulaTrack Sensor","description":"Sends the focused application to the local NebulaTrack desktop app.","shell-version":["45","46","47","48","49"],"version":1}

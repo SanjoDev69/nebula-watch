@@ -85,7 +85,8 @@ pub fn run() {
                                 .unwrap_or_else(db::now);
                             if let Ok(c) = worker.lock() {
                                 let _ = integrations::import_web(&c, since);
-                                let _ = integrations::import_browser_spool(&c, &browser_spool, since);
+                                let _ =
+                                    integrations::import_browser_spool(&c, &browser_spool, since);
                             }
                         }
                     }

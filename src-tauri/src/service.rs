@@ -447,7 +447,10 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
                 .map(Ok)
                 .unwrap_or_else(|| std::env::current_exe())
                 .map_err(db::err)?;
-            let exe = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+            let exe = exe
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
             let parent = path.parent().ok_or("Invalid autostart path")?;
             std::fs::create_dir_all(parent).map_err(db::err)?;
             let contents = format!(

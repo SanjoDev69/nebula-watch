@@ -7,15 +7,33 @@ pub fn open(path: &Path) -> Result<Connection> {
     conn.busy_timeout(Duration::from_secs(5)).map_err(err)?;
     conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")
         .map_err(err)?;
-    let version: i64 = conn
+    let mut version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(err)?;
-    if version > 1 {
+    if version > 3 {
         return Err("Database was created by a newer version.".into());
     }
     if version == 0 {
         conn.execute_batch("BEGIN IMMEDIATE;").map_err(err)?;
         if let Err(e) = conn.execute_batch(include_str!("../migrations/001.sql")) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(err(e));
+        }
+        conn.execute_batch("COMMIT").map_err(err)?;
+        version = 1;
+    }
+    if version == 1 {
+        conn.execute_batch("BEGIN IMMEDIATE;").map_err(err)?;
+        if let Err(e) = conn.execute_batch(include_str!("../migrations/002.sql")) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(err(e));
+        }
+        conn.execute_batch("COMMIT").map_err(err)?;
+        version = 2;
+    }
+    if version == 2 {
+        conn.execute_batch("BEGIN IMMEDIATE;").map_err(err)?;
+        if let Err(e) = conn.execute_batch(include_str!("../migrations/003.sql")) {
             let _ = conn.execute_batch("ROLLBACK");
             return Err(err(e));
         }

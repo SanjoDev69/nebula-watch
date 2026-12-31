@@ -77,7 +77,7 @@ export function Dialog(props:Props){
     {kind==='focus'&&<Field label="Minutes"><input type="number" name="minutes" min="1" max="240" defaultValue="25" required/></Field>}
     {kind==='delete'&&<p>Delete {r.name||'this record'}? This cannot be undone.</p>}
     {kind==='deleteHistory'&&<><p>Only sessions fully inside this range will be removed.</p><Field label="From"><input name="start" type="datetime-local" required defaultValue={datetimeInput(monday())}/></Field><Field label="Until"><input name="end" type="datetime-local" required defaultValue={datetimeInput(Date.now()/1000)}/></Field></>}
-    {kind==='feed'&&<><Field label="Calendar name"><input name="name" required/></Field><Field label="Private HTTPS iCalendar URL"><input name="url" type="password" required autoComplete="off"/></Field><p className="muted">The URL is saved locally. The feed is refreshed every 15 minutes while the app is open.</p></>}
+    {kind==='feed'&&<><Field label="Calendar name"><input name="name" required/></Field><Field label="Calendar HTTPS iCalendar URL"><input name="url" type="password" required autoComplete="off"/></Field><p className="muted">Google Calendar, Outlook, Apple Calendar and many providers offer a private iCalendar subscription URL. Paste it here for read-only sync; the URL is saved locally and refreshed every 15 minutes while the app is open. Notion Calendar can be connected when its calendar is exposed through a subscribed ICS feed.</p></>}
     {error&&<p className="error">{error}</p>}
     <div className="modal-actions">{r.id&&['task','event','project'].includes(kind)&&<button type="button" className="danger" onClick={()=>perform(async()=>{if(!window.confirm('Delete this record permanently?'))throw new Error('Deletion cancelled');await run('delete',{table:kind==='task'?'tasks':kind==='event'?'events':'projects',id:r.id})})}><Trash2 size={15}/> Delete</button>}
      <span className="grow"/><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={busy}>{busy?'Saving…':'Save'}</button></div>
@@ -174,18 +174,19 @@ function DashboardEditor({row,boot,run,close}:Props){
  <button type="button" onClick={()=>setWidgets([...widgets,{id:crypto.randomUUID(),title:'Activity',type:'stacked'}])}><Plus size={15}/> Add widget</button>
  {error&&<p className="error">{error}</p>}<div className="modal-actions"><button type="button" onClick={close}>Cancel</button><button className="primary">Save dashboard</button></div></form>;
 }
-function AIEditor({boot}:Props){
- const [provider,setProvider]=useState('ollama'),[model,setModel]=useState(''),[url,setUrl]=useState('http://127.0.0.1:11434'),[key,setKey]=useState(''),[consent,setConsent]=useState(false),[prompt,setPrompt]=useState(''),[answer,setAnswer]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+function AIEditor({boot,run}:Props){
+ const [provider,setProvider]=useState('ollama'),[model,setModel]=useState(''),[url,setUrl]=useState('http://127.0.0.1:11434'),[key,setKey]=useState(''),[consent,setConsent]=useState(false),[prompt,setPrompt]=useState(''),[answer,setAnswer]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[saved,setSaved]=useState(false);
  const hosted=provider==='openai'||provider==='anthropic';
- async function ask(){setBusy(true);setError('');try{const r=await call<{text:string}>('ai',{provider,model,url,key,consent,prompt});setAnswer(r.text)}catch(e){setError(String(e))}finally{setBusy(false)}}
+ async function ask(){setBusy(true);setError('');setSaved(false);try{const r=await call<{text:string}>('ai',{provider,model,url,key,consent,prompt});setAnswer(r.text)}catch(e){setError(String(e))}finally{setBusy(false)}}
+ async function saveTask(){const title=answer.split(/\n|[.!?]/).map(s=>s.replace(/^[-*#\d. ]+/, '').trim()).find(Boolean)?.slice(0,120)||'AI suggested task';try{await run('task_save',{title,notes:answer,priority:'Normal',done:false});setSaved(true)}catch(e){setError(String(e))}}
  return <div className="form-stack"><p className="muted">Choose a model and send only the text you enter. Suggestions are never applied automatically.</p>
   <Field label="Provider"><select value={provider} onChange={e=>{setProvider(e.target.value);setConsent(false);setKey('');setUrl(e.target.value==='llama.cpp'?'http://127.0.0.1:8080':'http://127.0.0.1:11434')}}>{['ollama','llama.cpp','openai','anthropic'].map(p=><option key={p}>{p}</option>)}</select></Field>
   <Field label="Model name"><input value={model} onChange={e=>setModel(e.target.value)} placeholder="Model identifier"/></Field>
-  {hosted?<><Field label="API key · session only"><input type="password" value={key} onChange={e=>setKey(e.target.value)}/></Field><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/><ShieldCheck size={15}/> Allow sending this prompt to the hosted provider</label></>:
-  <Field label="Local server URL"><input value={url} onChange={e=>setUrl(e.target.value)}/></Field>}
+  {hosted?<><Field label="API key · session only"><input type="password" value={key} onChange={e=>setKey(e.target.value)}/></Field><label className="check"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/><ShieldCheck size={15}/> Allow sending this prompt to the hosted provider</label><p className="muted">OpenAI uses its Chat Completions API; Anthropic uses its Messages API. Your key is held only for this app session.</p></>:
+  <><Field label="Local server URL"><input value={url} onChange={e=>setUrl(e.target.value)}/></Field><p className="muted">Ollama: start the local server and enter a model installed with ollama. llama.cpp: use its local OpenAI-compatible server URL and model name. Prompts stay on this computer.</p></>}
   <Field label="Prompt"><textarea rows={5} value={prompt} onChange={e=>setPrompt(e.target.value)} placeholder="Help organize my tasks…"/></Field>
   <button onClick={()=>setPrompt(boot.tasks.filter(t=>!t.done).map(t=>`${t.title} · ${t.priority}`).join('\n'))}>Insert unfinished task titles</button>
   <button className="primary" disabled={busy||!model||!prompt||(hosted&&!consent)} onClick={ask}>{busy?'Thinking…':'Send prompt'}</button>
-  {error&&<p className="error">{error}</p>}{answer&&<textarea rows={8} readOnly value={answer}/>}
+  {error&&<p className="error">{error}</p>}{answer&&<><textarea rows={8} readOnly value={answer}/><div className="toolbar"><button onClick={saveTask} disabled={saved}>{saved?'Added to planner':'Add response as task'}</button><span className="muted">Review first; nothing is added until you click.</span></div></>}
  </div>;
 }

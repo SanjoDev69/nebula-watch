@@ -9,16 +9,16 @@ NebulaTrack brings desktop analytics, project tracking, tasks, focus sessions an
 ## Features
 
 - **Activity analytics** with date ranges, app categories, project assignments, session editing, daily/weekly/monthly charts and custom dashboards.
-- **GNOME Wayland collection** through the optional GNOME Shell sensor, with ActivityWatch as a local source and X11 window detection where available.
+- **GNOME Wayland collection** through the optional GNOME Shell sensor, with ActivityWatch as a local source and X11 window detection where available. Settings includes source health checks, the last recorded activity and sensor guidance.
 - **Optional browser history** from ActivityWatch's local web watcher. Page collection is separate, opt-in and kept out of desktop usage totals.
 - **Optional browser sensor** for Chromium and Firefox, using native messaging to save focused-tab time locally.
 - **Linux sign-in launch** so NebulaTrack can open automatically after desktop login.
-- **Project and gaming views**, with project labels, tracked game sessions and a local Steam statistics snapshot.
+- **Projects and gaming**, with tracked game sessions, Steam library playtime, Git repository discovery, and automatic project attribution when the focused process is running inside a detected repository.
 - **Time planning** with tasks, priorities, reminders, focus sessions, break alerts and calendar events.
 - **Calendar support** for ICS import/export and read-only HTTPS iCalendar feeds, including common recurrence rules and time zones.
 - **PDF and DOCX timetable import** with editable schedule proposals before events are added.
-- **Optional AI assistance** for local Ollama and llama.cpp servers or consent-based OpenAI and Anthropic requests.
-- **Local history import** from ActivityWatch, Dayframe and PC Ledger databases.
+- **Optional AI assistance** for local Ollama and llama.cpp servers or consent-based OpenAI and Anthropic requests. Review a response and explicitly save it as a Planner task.
+- **Local history import** from ActivityWatch, Dayframe and PC Ledger databases, plus full JSON backup and confirmed restore.
 
 ## Download
 
@@ -53,7 +53,7 @@ Create a release executable with `npm run tauri -- build --no-bundle`. Create an
 
 The AppImage is for Linux x86_64. Linux distributions provide different GTK, WebKitGTK and system library versions. Build on a suitably old supported distribution when you need compatibility with older systems.
 
-To add a built AppImage to the GNOME app grid with a stable icon and launcher, run `./install-appimage.sh src-tauri/target/release/bundle/appimage/NebulaTrack_0.1.0_amd64.AppImage`. The script copies it to `~/Applications/NebulaTrack.AppImage` and installs a user-level launcher. Keep that file in place after enabling launch at sign-in.
+To add a built AppImage to the GNOME app grid with a stable icon and launcher, run `./install-appimage.sh src-tauri/target/release/bundle/appimage/NebulaTrack_0.1.0_amd64.AppImage`. The script copies it to `~/Projects/NebulaTrack/NebulaTrack.AppImage` and installs a user-level launcher. Keep that file in place after enabling launch at sign-in.
 
 ## Start tracking
 
@@ -101,8 +101,10 @@ See [Architecture and data handling](docs/architecture.md) for the data flow and
 
 - **Tasks and focus** — create tasks with priority and due times, time focus sessions and set screen break alerts.
 - **Timetable import** — drop a PDF or DOCX into the Planner. Recognized day and time ranges become editable blocks. An untimed entry with a known weekday receives a suggested one-hour slot between 09:00 and 17:00. Review suggestions before saving. Repetition supports up to 52 weeks. Scanned PDFs need OCR first.
-- **Calendars** — import and export ICS files and connect read-only HTTPS calendar feeds. Feeds refresh every 15 minutes while the app is open. Common daily, weekly, monthly and yearly recurrence rules and IANA time zones are supported. Unsupported recurrence rules are skipped. Expansion covers one year back through two years ahead. Remote deletions are not propagated automatically. Feed URLs are stored locally as secrets.
-- **AI** — connect a local Ollama or llama.cpp server, or configure the optional OpenAI or Anthropic integration. Requests are never sent automatically.
+- **Calendars** — import and export ICS files and connect read-only HTTPS calendar feeds. Each feed shows its last update and any sync error. Google Calendar, Outlook and Apple Calendar feeds work when their owner provides an iCalendar subscription URL; this is feed sync, not OAuth or write-back. Notion Calendar works when a subscribed ICS feed is available. Feeds refresh every 15 minutes while the app is open. Common daily, weekly, monthly and yearly recurrence rules and IANA time zones are supported. Unsupported recurrence rules are skipped. Expansion covers one year back through two years ahead. Remote deletions are not propagated automatically. Feed URLs are stored locally as secrets.
+- **AI** — connect a local Ollama or llama.cpp server, or configure the optional OpenAI or Anthropic integration. Requests are never sent automatically. Review a response and click “Add response as task” to create a Planner item.
+- **Backups** — Settings can export and restore all NebulaTrack records as a JSON backup. It includes private calendar feed URLs; keep the file private. Restore replaces the current NebulaTrack data after confirmation.
+- **Git projects** — scan a chosen folder (default `~/Projects`) for `.git` repositories. Focused processes whose working directory is inside a detected repository are associated with that project; apps that do not expose a useful working directory can still be assigned manually.
 - **History import** — import recent events from a running local ActivityWatch instance, or select a closed and checkpointed Dayframe or PC Ledger SQLite snapshot of up to 20 MB. The source database is copied for reading and is not modified. Overlapping app sessions are skipped.
 
 ## How scores are calculated

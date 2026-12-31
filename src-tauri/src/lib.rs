@@ -61,9 +61,14 @@ pub fn run() {
                             if stop.stop.load(Ordering::Relaxed) {
                                 return;
                             }
-                            if let Ok(text) = integrations::fetch_feed(&url) {
-                                if let Ok(c) = worker.lock() {
-                                    let _ = integrations::save_feed(&c, id, &text);
+                            if let Ok(c) = worker.lock() {
+                                match integrations::fetch_feed(&url) {
+                                    Ok(text) => {
+                                        let _ = integrations::save_feed(&c, id, &text);
+                                    }
+                                    Err(error) => {
+                                        let _ = integrations::feed_error(&c, id, &error);
+                                    }
                                 }
                             }
                         }

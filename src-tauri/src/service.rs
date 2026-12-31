@@ -39,11 +39,14 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
                "notices":db::rows(c,"SELECT * FROM notices ORDER BY created DESC LIMIT 100",[])?,
                "dashboards":db::rows(c,"SELECT * FROM dashboards ORDER BY name",[])?,
                "steam":db::rows(c,"SELECT * FROM steam_stats ORDER BY minutes DESC",[])?,
-               "feeds":db::rows(c,"SELECT id,name,updated FROM calendar_feeds ORDER BY name",[])?,
-               "settings":{"tracking":db::setting(c,"tracking")=="true","source":db::setting(c,"source"),"title_tracking":db::setting(c,"title_tracking")=="true","break_minutes":db::setting(c,"break_minutes"),"idle_seconds":db::setting(c,"idle_seconds"),"autostart":autostart_enabled()},
+               "feeds":db::rows(c,"SELECT id,name,updated,last_error FROM calendar_feeds ORDER BY name",[])?,
+               "settings":{"tracking":db::setting(c,"tracking")=="true","source":db::setting(c,"source"),"title_tracking":db::setting(c,"title_tracking")=="true","break_minutes":db::setting(c,"break_minutes"),"idle_seconds":db::setting(c,"idle_seconds"),"daily_focus_goal":db::setting(c,"daily_focus_goal").parse::<i64>().unwrap_or(60),"autostart":autostart_enabled()},
                "web_tracking":db::setting(c,"web_tracking")=="true",
         "status":m.status.lock().map(|s|s.clone()).unwrap_or_default()
               })),
+        "sensor_health" => sensor_health(c, m),
+        "backup_export" => backup_export(c),
+        "backup_restore" => backup_restore(c, p["text"].as_str().ok_or("Backup file is empty")?),
         "web_overview" => {
             let start = p["start"].as_i64().unwrap_or(0);
             let end = p["end"].as_i64().unwrap_or(db::now() + 1);
@@ -95,6 +98,12 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
                 }
                 db::set(c, "break_minutes", &n.to_string())?
             }
+            if let Some(n) = p["daily_focus_goal"].as_i64() {
+                if !(15..=480).contains(&n) {
+                    return Err("Daily focus goal must be 15–480 minutes".into());
+                }
+                db::set(c, "daily_focus_goal", &n.to_string())?
+            }
             Ok(changed(1))
         }
         "category_add" => {
@@ -131,6 +140,7 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
             }
             Ok(changed(1))
         }
+        "git_scan" => scan_git_projects(c, p["path"].as_str().unwrap_or("~/Projects")),
         "project_save" => {
             let name = string(&p, "name")?;
             let color = p["color"].as_str().unwrap_or("#9275ff");
@@ -389,7 +399,13 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
                     |r| r.get(0),
                 )
                 .map_err(db::err)?;
-            integrations::save_feed(c, i, &integrations::fetch_feed(&url)?)
+            match integrations::fetch_feed(&url) {
+                Ok(text) => integrations::save_feed(c, i, &text),
+                Err(e) => {
+                    integrations::feed_error(c, i, &e)?;
+                    Err(e)
+                }
+            }
         }
         "feed_delete" => Ok(changed(
             c.execute(
@@ -415,6 +431,243 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
         "export_ics" => Ok(json!({"text":integrations::export_ics(c)?})),
         _ => Err("Unknown operation".into()),
     }
+}
+
+fn sensor_health(c: &Connection, m: &Monitor) -> Result<Value> {
+    let sensor_age = m
+        .sensor
+        .lock()
+        .ok()
+        .and_then(|s| s.as_ref().map(|(_, at)| at.elapsed().as_secs()));
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let gnome_extension = home
+        .join(
+            ".local/share/gnome-shell/extensions/nebulatrack-sensor@nebulatrack.org/metadata.json",
+        )
+        .is_file();
+    let activitywatch = std::net::TcpStream::connect_timeout(
+        &"127.0.0.1:5600".parse().unwrap(),
+        std::time::Duration::from_millis(400),
+    )
+    .is_ok();
+    let x11 = std::env::var_os("DISPLAY").is_some()
+        && std::process::Command::new("xprop")
+            .arg("-root")
+            .arg("_NET_ACTIVE_WINDOW")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+    let latest: Option<i64> = c
+        .query_row("SELECT max(end) FROM sessions", [], |r| r.get(0))
+        .map_err(db::err)?;
+    let sessions: i64 = c
+        .query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))
+        .map_err(db::err)?;
+    let apps: i64 = c
+        .query_row("SELECT count(*) FROM applications", [], |r| r.get(0))
+        .map_err(db::err)?;
+    Ok(
+        json!({"tracking":db::setting(c,"tracking")=="true","source":db::setting(c,"source"),"status":m.status.lock().map(|v|v.clone()).unwrap_or_default(),"gnome_extension":gnome_extension,"gnome_sample_age":sensor_age,"activitywatch":activitywatch,"x11":x11,"latest_activity":latest,"sessions":sessions,"apps":apps,"checked_at":db::now()}),
+    )
+}
+
+const BACKUP_TABLES: &[&str] = &[
+    "categories",
+    "applications",
+    "projects",
+    "project_assignments",
+    "activity_labels",
+    "sessions",
+    "gaming_sessions",
+    "steam_stats",
+    "dashboards",
+    "settings",
+    "tasks",
+    "calendar_events",
+    "calendar_feeds",
+    "focus_sessions",
+    "focus_runs",
+    "notices",
+    "legacy_imports",
+    "web_activity",
+];
+fn backup_export(c: &Connection) -> Result<Value> {
+    let mut tables = serde_json::Map::new();
+    let mut rows_total = 0usize;
+    for table in BACKUP_TABLES {
+        let rows = db::rows(c, &format!("SELECT * FROM {table}"), [])?;
+        rows_total += rows.len();
+        tables.insert((*table).to_string(), json!(rows));
+    }
+    let text = serde_json::to_string(
+        &json!({"format":"NebulaTrack backup","version":1,"created":db::now(),"tables":tables}),
+    )
+    .map_err(db::err)?;
+    if text.len() > 200 * 1024 * 1024 {
+        return Err("Backup exceeds 200 MB. Export a shorter activity range first.".into());
+    }
+    Ok(json!({"text":text,"rows":rows_total}))
+}
+fn backup_restore(c: &Connection, text: &str) -> Result<Value> {
+    if text.len() > 200 * 1024 * 1024 {
+        return Err("Backup exceeds 200 MB".into());
+    }
+    let backup: Value = serde_json::from_str(text).map_err(db::err)?;
+    if backup["format"] != "NebulaTrack backup" || backup["version"] != 1 {
+        return Err("This is not a supported NebulaTrack backup".into());
+    }
+    let tables = backup["tables"]
+        .as_object()
+        .ok_or("Backup tables are missing")?;
+    for table in BACKUP_TABLES {
+        if !tables.get(*table).and_then(Value::as_array).is_some() {
+            return Err(format!("Backup is missing {table}"));
+        }
+    }
+    let tx = c.unchecked_transaction().map_err(db::err)?;
+    for table in BACKUP_TABLES.iter().rev() {
+        tx.execute(&format!("DELETE FROM {table}"), [])
+            .map_err(db::err)?;
+    }
+    let mut restored = 0usize;
+    for table in BACKUP_TABLES {
+        let mut info = tx
+            .prepare(&format!("PRAGMA table_info({table})"))
+            .map_err(db::err)?;
+        let columns = info
+            .query_map([], |r| r.get::<_, String>(1))
+            .map_err(db::err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db::err)?;
+        drop(info);
+        for row in tables[*table].as_array().unwrap() {
+            let object = row.as_object().ok_or("Backup contains an invalid record")?;
+            if object.len() != columns.len() || columns.iter().any(|k| !object.contains_key(k)) {
+                return Err(format!("Backup columns do not match {table}"));
+            }
+            let names = columns.join(",");
+            let marks = (1..=columns.len())
+                .map(|n| format!("?{n}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let values = columns
+                .iter()
+                .map(|key| match &object[key] {
+                    Value::Null => rusqlite::types::Value::Null,
+                    Value::Bool(v) => rusqlite::types::Value::Integer(i64::from(*v)),
+                    Value::Number(v) => v
+                        .as_i64()
+                        .map(rusqlite::types::Value::Integer)
+                        .or_else(|| v.as_f64().map(rusqlite::types::Value::Real))
+                        .unwrap_or(rusqlite::types::Value::Null),
+                    Value::String(v) => rusqlite::types::Value::Text(v.clone()),
+                    other => rusqlite::types::Value::Text(other.to_string()),
+                })
+                .collect::<Vec<_>>();
+            tx.execute(
+                &format!("INSERT INTO {table}({names}) VALUES({marks})"),
+                rusqlite::params_from_iter(values),
+            )
+            .map_err(db::err)?;
+            restored += 1;
+        }
+    }
+    tx.commit().map_err(db::err)?;
+    Ok(json!({"restored":restored}))
+}
+
+fn scan_git_projects(c: &Connection, raw_path: &str) -> Result<Value> {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .ok_or("Home directory unavailable")?;
+    let expanded = if raw_path == "~" {
+        home.clone()
+    } else if let Some(rest) = raw_path.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        std::path::PathBuf::from(raw_path)
+    };
+    let root = expanded.canonicalize().map_err(db::err)?;
+    if !root.is_dir() {
+        return Err("Choose a folder to scan".into());
+    }
+    let mut queue = std::collections::VecDeque::from([(root, 0usize)]);
+    let mut found = Vec::new();
+    while let Some((dir, depth)) = queue.pop_front() {
+        if dir.join(".git").exists() {
+            found.push(dir);
+            continue;
+        }
+        if depth >= 5 || found.len() >= 500 {
+            continue;
+        }
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|v| v.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.')
+                || matches!(
+                    name,
+                    "node_modules" | "target" | "vendor" | "build" | "dist"
+                )
+            {
+                continue;
+            }
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                queue.push_back((path, depth + 1));
+            }
+        }
+    }
+    let mut added = 0;
+    for path in &found {
+        let full = path.to_string_lossy().to_string();
+        let exists: bool = c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE repo_path=?1)",
+                params![full],
+                |r| r.get(0),
+            )
+            .map_err(db::err)?;
+        if exists {
+            continue;
+        }
+        let base = path
+            .file_name()
+            .and_then(|v| v.to_str())
+            .unwrap_or("Git project");
+        let mut name = base.to_string();
+        let mut suffix = path
+            .parent()
+            .and_then(|v| v.file_name())
+            .and_then(|v| v.to_str())
+            .unwrap_or("workspace")
+            .to_string();
+        while c
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE name=?1)",
+                params![name],
+                |r| r.get::<_, bool>(0),
+            )
+            .map_err(db::err)?
+        {
+            name = format!("{base} ({suffix})");
+            suffix.push('_');
+        }
+        c.execute(
+            "INSERT INTO projects(name,description,repo_path) VALUES(?1,'Git repository',?2)",
+            params![name, full],
+        )
+        .map_err(db::err)?;
+        added += 1;
+    }
+    Ok(json!({"found":found.len(),"added":added}))
 }
 
 #[cfg(target_os = "linux")]
@@ -454,7 +707,7 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
             let parent = path.parent().ok_or("Invalid autostart path")?;
             std::fs::create_dir_all(parent).map_err(db::err)?;
             let contents = format!(
-                "[Desktop Entry]\nType=Application\nName=NebulaTrack\nComment=Local activity and time management\nExec=\"{exe}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+                "[Desktop Entry]\nType=Application\nName=NebulaTrack\nComment=Local activity and time management\nExec=\"{exe}\" --appimage-extract-and-run\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
             );
             std::fs::write(path, contents).map_err(db::err)?;
         } else if path.exists() {

@@ -73,6 +73,157 @@ fn exe_for(pid: Option<i64>) -> Option<String> {
     let p = std::fs::read_link(format!("/proc/{}/exe", pid?)).ok()?;
     p.file_name().map(|s| s.to_string_lossy().into_owned())
 }
+fn process_cwd(pid: Option<i64>) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{}/cwd", pid?))
+        .ok()?
+        .canonicalize()
+        .ok()
+}
+fn repository_project(c: &Connection, pid: Option<i64>) -> Result<Option<i64>> {
+    let Some(cwd) = process_cwd(pid) else {
+        return Ok(None);
+    };
+    let mut stmt = c
+        .prepare("SELECT id,repo_path FROM projects WHERE repo_path IS NOT NULL")
+        .map_err(db::err)?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(db::err)?;
+    let mut best = None;
+    for row in rows {
+        let (id, path) = row.map_err(db::err)?;
+        if cwd.starts_with(&path)
+            && best
+                .as_ref()
+                .map(|(_, len)| path.len() > *len)
+                .unwrap_or(true)
+        {
+            best = Some((id, path.len()));
+        }
+    }
+    Ok(best.map(|(id, _)| id))
+}
+fn steam_install_dirs() -> &'static Vec<(std::path::PathBuf, String)> {
+    static DIRS: std::sync::OnceLock<Vec<(std::path::PathBuf, String)>> =
+        std::sync::OnceLock::new();
+    DIRS.get_or_init(|| {
+        let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+            return Vec::new();
+        };
+        let roots = [
+            home.join(".local/share/Steam"),
+            home.join(".steam/steam"),
+            home.join(".steam/root"),
+        ];
+        let Some(root) = roots.into_iter().find(|p| p.join("steamapps").is_dir()) else {
+            return Vec::new();
+        };
+        let mut libraries = vec![root.clone()];
+        if let Ok(text) = std::fs::read_to_string(root.join("steamapps/libraryfolders.vdf")) {
+            for line in text.lines() {
+                let parts = line.split('"').collect::<Vec<_>>();
+                if parts.len() >= 4 && parts[1] == "path" {
+                    libraries.push(std::path::PathBuf::from(parts[3]));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for library in libraries {
+            let common = library.join("steamapps/common");
+            let Ok(entries) = std::fs::read_dir(library.join("steamapps")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let file = entry.file_name().to_string_lossy().to_string();
+                if !file.starts_with("appmanifest_") || !file.ends_with(".acf") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(entry.path()) else {
+                    continue;
+                };
+                let mut name = None;
+                let mut install = None;
+                for line in text.lines() {
+                    let parts = line.split('"').collect::<Vec<_>>();
+                    if parts.len() >= 4 {
+                        if parts[1] == "name" {
+                            name = Some(parts[3].to_string());
+                        }
+                        if parts[1] == "installdir" {
+                            install = Some(parts[3].to_string());
+                        }
+                    }
+                }
+                if let (Some(name), Some(install)) = (name, install) {
+                    let path = common
+                        .join(&install)
+                        .canonicalize()
+                        .unwrap_or_else(|_| common.join(&install));
+                    out.push((path, name));
+                }
+            }
+        }
+        out
+    })
+}
+fn steam_process_game(pid: Option<i64>) -> Option<String> {
+    let exe = std::fs::read_link(format!("/proc/{}/exe", pid?))
+        .ok()?
+        .canonicalize()
+        .ok()?;
+    steam_install_dirs()
+        .iter()
+        .find(|(dir, _)| exe.starts_with(dir))
+        .map(|(_, name)| name.clone())
+}
+
+fn steam_game_title(c: &Connection, name: &str, executable: &str, title: &str) -> Option<String> {
+    let title = clean(title);
+    if title.is_empty() {
+        return None;
+    }
+    let app = name.to_lowercase();
+    let exe = executable.to_lowercase();
+    let steam_game_window = app.contains("steam_app_") || exe.contains("steam_app_");
+    if steam_game_window {
+        let app_id = [app.as_str(), exe.as_str()].iter().find_map(|value| {
+            value.split("steam_app_").nth(1).and_then(|tail| {
+                tail.chars()
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect::<String>()
+                    .parse::<i64>()
+                    .ok()
+            })
+        });
+        if let Some(app_id) = app_id {
+            if let Ok(name) = c.query_row(
+                "SELECT title FROM steam_stats WHERE steam_id=?1",
+                params![app_id.to_string()],
+                |r| r.get::<_, String>(0),
+            ) {
+                return Some(name);
+            }
+        }
+    }
+    let steam_client = ["steam", "steamwebhelper", "steam.exe"]
+        .iter()
+        .any(|client| app == *client || exe == *client || exe.ends_with(&format!("/{client}")));
+    let steam_ui_title = [
+        "steam",
+        "library",
+        "store",
+        "community",
+        "downloads",
+        "friends & chat",
+        "settings",
+        "news",
+        "workshop",
+        "big picture mode",
+    ]
+    .iter()
+    .any(|ui| title.to_lowercase() == *ui);
+    (steam_game_window || (steam_client && !steam_ui_title)).then_some(title)
+}
 #[cfg(unix)]
 pub fn sensor_socket(m: Arc<Monitor>) {
     use std::{
@@ -263,7 +414,23 @@ fn record(
     titles: bool,
     last: &mut Option<(String, i64)>,
 ) -> Result<()> {
-    let name = clean(&s.name);
+    let sampled_name = clean(&s.name);
+    let fallback = exe_for(s.pid);
+    let executable = clean(
+        s.executable
+            .as_deref()
+            .or(fallback.as_deref())
+            .unwrap_or(""),
+    );
+    let steam_game = steam_process_game(s.pid).or_else(|| {
+        steam_game_title(
+            c,
+            &sampled_name,
+            &executable,
+            s.title.as_deref().unwrap_or(""),
+        )
+    });
+    let name = steam_game.as_deref().unwrap_or(&sampled_name).to_string();
     if name.is_empty()
         || s.private
         || private(&name)
@@ -273,19 +440,21 @@ fn record(
         *last = None;
         return Ok(());
     }
-    let fallback = exe_for(s.pid);
-    let executable = clean(
-        s.executable
-            .as_deref()
-            .or(fallback.as_deref())
-            .unwrap_or(""),
-    );
-    let identity = if executable.is_empty() {
+    let identity = if steam_game.is_some() {
+        format!("steam-game:{}", name.to_lowercase())
+    } else if executable.is_empty() {
         name.to_lowercase()
     } else {
         executable.to_lowercase()
     };
-    let cat = db::category(c, &name);
+    let cat = db::category(
+        c,
+        if steam_game.is_some() {
+            "Steam game"
+        } else {
+            &name
+        },
+    );
     c.execute("INSERT OR IGNORE INTO applications(identity,name,executable,category_id) VALUES(?1,?2,?3,?4)",params![identity,name,executable,cat]).map_err(db::err)?;
     let (app, cat, excluded): (i64, Option<i64>, bool) = c
         .query_row(
@@ -306,7 +475,7 @@ fn record(
     let project = if projects.len() == 1 {
         Some(projects[0])
     } else {
-        None
+        repository_project(c, s.pid)?
     };
     let title = if titles {
         clean(s.title.as_deref().unwrap_or(""))

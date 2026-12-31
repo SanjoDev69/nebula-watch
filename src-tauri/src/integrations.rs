@@ -496,11 +496,20 @@ pub fn sync_feeds(c: &Connection) -> Result<Vec<(i64, String)>> {
 pub fn save_feed(c: &Connection, id: i64, text: &str) -> Result<Value> {
     let result = import_calendar(c, text, Some(id))?;
     c.execute(
-        "UPDATE calendar_feeds SET updated=?1 WHERE id=?2",
+        "UPDATE calendar_feeds SET updated=?1,last_error='' WHERE id=?2",
         params![db::now(), id],
     )
     .map_err(db::err)?;
     Ok(result)
+}
+
+pub fn feed_error(c: &Connection, id: i64, error: &str) -> Result<()> {
+    c.execute(
+        "UPDATE calendar_feeds SET last_error=?1 WHERE id=?2",
+        params![error.chars().take(1000).collect::<String>(), id],
+    )
+    .map_err(db::err)?;
+    Ok(())
 }
 
 fn fingerprint(v: &Value) -> String {

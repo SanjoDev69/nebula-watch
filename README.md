@@ -22,7 +22,7 @@ NebulaTrack brings desktop analytics, project tracking, tasks, focus sessions an
 
 ## Download
 
-The release process builds a Linux x86_64 AppImage. Make it executable if your download manager removed the executable bit, then run it.
+The latest downloadable Linux x86_64 AppImage and SHA-256 checksum are on the [GitHub Releases page](https://github.com/SanjoDev69/nebula-watch/releases/latest). Make it executable if your download manager removed the executable bit, then run it.
 
 ```sh
 chmod +x NebulaTrack-0.1.0-x86_64.AppImage

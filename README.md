@@ -53,11 +53,13 @@ Create a release executable with `npm run tauri -- build --no-bundle`. Create an
 
 The AppImage is for Linux x86_64. Linux distributions provide different GTK, WebKitGTK and system library versions. Build on a suitably old supported distribution when you need compatibility with older systems.
 
+To add a built AppImage to the GNOME app grid with a stable icon and launcher, run `./install-appimage.sh src-tauri/target/release/bundle/appimage/NebulaTrack_0.1.0_amd64.AppImage`. The script copies it to `~/Applications/NebulaTrack.AppImage` and installs a user-level launcher. Keep that file in place after enabling launch at sign-in.
+
 ## Start tracking
 
 Collection starts **paused**. Open **Settings → Sensor and break settings**, choose a source and enable it. Collection continues while the app is open, including when its window is minimized. Closing NebulaTrack stops collection and reminders.
 
-- **GNOME on Wayland** — install the optional sensor from the repository root using `./gnome-sensor/install.sh`. Enable it with `gnome-extensions enable nebulatrack-sensor@nebulatrack.org`. If GNOME does not list it yet, log out and back in. The sensor sends focused-window information through a user-local Unix socket. It targets GNOME Shell 45–49 and has not been tested on every release.
+- **GNOME on Wayland** — install the optional sensor from the repository root using `./gnome-sensor/install.sh`. Enable it with `gnome-extensions enable nebulatrack-sensor@nebulatrack.org`. If GNOME does not list it yet, log out and back in. The sensor sends the focused application, process ID, window title (if enabled), and idle status through a user-local Unix socket. It does not collect arbitrary files, memory contents, or all system events. Its metadata includes GNOME Shell 45–51; test on your installed Shell release and report any incompatibility.
 - **ActivityWatch** — start the local server and window watcher. The adapter reads ActivityWatch at `127.0.0.1:5600`. ActivityWatch API key authentication is not supported. Automatic source selection prefers GNOME, then ActivityWatch, then X11.
 - **X11** — `xprop` is required. `xprintidle` is optional and provides idle information.
 - **Other Wayland desktops** — use an ActivityWatch window watcher. Wayland does not provide one universal API for another app to inspect the focused window.

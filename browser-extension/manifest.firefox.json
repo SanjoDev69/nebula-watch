@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "NebulaTrack Local Browser Sensor",
+  "version": "1.0.0",
+  "description": "Optionally records active page time locally for NebulaTrack.",
+  "permissions": ["alarms", "nativeMessaging", "storage", "tabs"],
+  "background": { "scripts": ["worker.js"] },
+  "options_page": "options.html",
+  "browser_specific_settings": {
+    "gecko": { "id": "nebulatrack@nebulatrack.local", "strict_min_version": "115.0" }
+  },
+  "action": { "default_title": "NebulaTrack browser sensor" }
+}

@@ -33,7 +33,7 @@ jobs:
         run: |
           node --check browser-extension/worker.js
           node --check browser-extension/options.js
-          python3 -m py_compile browser-extension/native-host.py browser-extension/install-native-host.py
+          python3 -m py_compile browser-extension/native-host.py browser-extension/install-native-host.py browser-extension/prepare-firefox.py
 
   rust:
     name: Rust tests and formatting

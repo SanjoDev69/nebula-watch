@@ -14,4 +14,5 @@ src-tauri/gen/
 *.log
 __pycache__/
 *.py[cod]
+browser-extension/firefox-test/
 .DS_Store

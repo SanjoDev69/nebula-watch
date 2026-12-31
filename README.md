@@ -68,11 +68,12 @@ Samples arrive about every two seconds. Gaps longer than eight seconds are disca
 
 The optional extension in `browser-extension/` supports Chrome, Chromium, Brave and Firefox. It samples the focused browser tab about once a minute and passes the event to NebulaTrack over the browser's local native-messaging channel.
 
-1. Load the `browser-extension` directory as an unpacked extension in the browser's extensions page.
-2. In Chrome/Chromium/Brave, copy the extension ID shown in `chrome://extensions`. Firefox uses the ID in the extension manifest.
-3. Run `python3 browser-extension/install-native-host.py`. For Chromium browsers, add `--chromium-id YOUR_32_CHARACTER_EXTENSION_ID`.
-4. Restart the browser, open the extension's options, and turn collection on.
-5. In NebulaTrack, enable page URL collection in tracking settings.
+1. For Chrome/Chromium/Brave, load the `browser-extension` directory as an unpacked extension in the browser's extensions page.
+2. For Firefox, run `python3 browser-extension/prepare-firefox.py`, then load `browser-extension/firefox-test/manifest.json` from `about:debugging#/runtime/this-firefox` with **Load Temporary Add-on**. Firefox needs its own background-script manifest.
+3. In Chrome/Chromium/Brave, copy the extension ID shown in `chrome://extensions`. Firefox uses the ID in its manifest.
+4. Run `python3 browser-extension/install-native-host.py`. For Chromium browsers, add `--chromium-id YOUR_32_CHARACTER_EXTENSION_ID`.
+5. Restart the browser if needed, open the extension's options, and turn collection on. Firefox temporary add-ons need to be loaded again after Firefox restarts.
+6. In NebulaTrack, enable page URL collection in tracking settings.
 
 Browser collection is off by default in the extension and separately requires app consent. Private tabs exposed as private by the browser and `.onion` addresses are skipped. Some browsers do not expose all private modes to extensions, so disable the sensor when using a mode that must remain untracked. The one-minute interval can miss brief visits.
 

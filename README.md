@@ -11,6 +11,8 @@ NebulaTrack brings desktop analytics, project tracking, tasks, focus sessions an
 - **Activity analytics** with date ranges, app categories, project assignments, session editing, daily/weekly/monthly charts and custom dashboards.
 - **GNOME Wayland collection** through the optional GNOME Shell sensor, with ActivityWatch as a local source and X11 window detection where available.
 - **Optional browser history** from ActivityWatch's local web watcher. Page collection is separate, opt-in and kept out of desktop usage totals.
+- **Optional browser sensor** for Chromium and Firefox, using native messaging to save focused-tab time locally.
+- **Linux sign-in launch** so NebulaTrack can open automatically after desktop login.
 - **Project and gaming views**, with project labels, tracked game sessions and a local Steam statistics snapshot.
 - **Time planning** with tasks, priorities, reminders, focus sessions, break alerts and calendar events.
 - **Calendar support** for ICS import/export and read-only HTTPS iCalendar feeds, including common recurrence rules and time zones.
@@ -61,6 +63,22 @@ Collection starts **paused**. Open **Settings → Sensor and break settings**, c
 - **Other Wayland desktops** — use an ActivityWatch window watcher. Wayland does not provide one universal API for another app to inspect the focused window.
 
 Samples arrive about every two seconds. Gaps longer than eight seconds are discarded to avoid counting sleep or downtime. GNOME and X11 use a five-minute idle threshold. ActivityWatch AFK status is used when available. Without idle information, NebulaTrack reports that limitation and tracked window time can include idle time.
+
+### Live browser sensor (Linux)
+
+The optional extension in `browser-extension/` supports Chrome, Chromium, Brave and Firefox. It samples the focused browser tab about once a minute and passes the event to NebulaTrack over the browser's local native-messaging channel.
+
+1. Load the `browser-extension` directory as an unpacked extension in the browser's extensions page.
+2. In Chrome/Chromium/Brave, copy the extension ID shown in `chrome://extensions`. Firefox uses the ID in the extension manifest.
+3. Run `python3 browser-extension/install-native-host.py`. For Chromium browsers, add `--chromium-id YOUR_32_CHARACTER_EXTENSION_ID`.
+4. Restart the browser, open the extension's options, and turn collection on.
+5. In NebulaTrack, enable page URL collection in tracking settings.
+
+Browser collection is off by default in the extension and separately requires app consent. Private tabs exposed as private by the browser and `.onion` addresses are skipped. Some browsers do not expose all private modes to extensions, so disable the sensor when using a mode that must remain untracked. The one-minute interval can miss brief visits.
+
+### Launch at sign-in
+
+On Linux, turn on **Launch when I sign in** in Settings. NebulaTrack adds or removes a user-level desktop autostart entry. Keep an AppImage at a stable location after enabling it. Tracking still stops when you close the app.
 
 ## Privacy and data
 

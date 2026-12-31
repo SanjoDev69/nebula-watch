@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NebulaTrack browser sensor</title>
+<style>
+  body{font:16px system-ui,sans-serif;max-width:620px;margin:48px auto;padding:0 20px;background:#10111b;color:#f2f1ff}
+  h1{font-size:1.6rem}p{line-height:1.55;color:#bebbd2}.card{padding:22px;border:1px solid #34334f;border-radius:16px;background:#191a2a}
+  label{display:flex;align-items:center;gap:12px;font-weight:650}input{width:20px;height:20px;accent-color:#9774ff}#status{min-height:1.5em;color:#9d8aff}
+</style>
+<h1>NebulaTrack browser sensor</h1>
+<section class="card">
+  <label><input id="enabled" type="checkbox"> Record active page time on this browser</label>
+  <p>When enabled, the sensor samples the focused browser’s active tab about once a minute and stores page time in NebulaTrack on this computer. It never sends browsing data to a server. Query strings and fragments are stripped by NebulaTrack.</p>
+  <p>Private windows and .onion pages are skipped. Private mode support depends on browser settings; keep this sensor disabled if you need a stronger privacy boundary.</p>
+  <p id="status" role="status"></p>
+</section>
+<script src="options.js"></script>

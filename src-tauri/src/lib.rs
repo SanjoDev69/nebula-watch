@@ -43,6 +43,7 @@ pub fn run() {
             let monitor = Arc::new(tracking::Monitor::new());
             tracking::start(db.clone(), monitor.clone());
             let worker = db.clone();
+            let browser_spool = dir.join("browser-events.jsonl");
             let stop = monitor.clone();
             let mut cycles = 0u32;
             std::thread::spawn(move || {
@@ -84,6 +85,7 @@ pub fn run() {
                                 .unwrap_or_else(db::now);
                             if let Ok(c) = worker.lock() {
                                 let _ = integrations::import_web(&c, since);
+                                let _ = integrations::import_browser_spool(&c, &browser_spool, since);
                             }
                         }
                     }

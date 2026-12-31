@@ -40,7 +40,7 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
                "dashboards":db::rows(c,"SELECT * FROM dashboards ORDER BY name",[])?,
                "steam":db::rows(c,"SELECT * FROM steam_stats ORDER BY minutes DESC",[])?,
                "feeds":db::rows(c,"SELECT id,name,updated FROM calendar_feeds ORDER BY name",[])?,
-               "settings":{"tracking":db::setting(c,"tracking")=="true","source":db::setting(c,"source"),"title_tracking":db::setting(c,"title_tracking")=="true","break_minutes":db::setting(c,"break_minutes"),"idle_seconds":db::setting(c,"idle_seconds")},
+               "settings":{"tracking":db::setting(c,"tracking")=="true","source":db::setting(c,"source"),"title_tracking":db::setting(c,"title_tracking")=="true","break_minutes":db::setting(c,"break_minutes"),"idle_seconds":db::setting(c,"idle_seconds"),"autostart":autostart_enabled()},
                "web_tracking":db::setting(c,"web_tracking")=="true",
         "status":m.status.lock().map(|s|s.clone()).unwrap_or_default()
               })),
@@ -68,6 +68,10 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
             analytics::overview(c, &f)
         }
         "settings" => {
+            if let Some(enabled) = p["autostart"].as_bool() {
+                set_autostart(enabled)?;
+                db::set(c, "autostart", if enabled { "true" } else { "false" })?;
+            }
             if let Some(web) = p["web_tracking"].as_bool() {
                 if web && db::setting(c, "web_tracking") != "true" {
                     db::set(c, "web_tracking_since", &db::now().to_string())?;
@@ -410,6 +414,55 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
         "import_ics" => integrations::import_ics(c, p["text"].as_str().unwrap_or("")),
         "export_ics" => Ok(json!({"text":integrations::export_ics(c)?})),
         _ => Err("Unknown operation".into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn autostart_path() -> Result<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        .ok_or("Could not find your user config folder")?;
+    Ok(base.join("autostart").join("nebulatrack.desktop"))
+}
+
+pub fn autostart_enabled() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        return autostart_path().map(|p| p.is_file()).unwrap_or(false);
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+pub fn set_autostart(enabled: bool) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let path = autostart_path()?;
+        if enabled {
+            let exe = std::env::var_os("APPIMAGE")
+                .map(std::path::PathBuf::from)
+                .map(Ok)
+                .unwrap_or_else(|| std::env::current_exe())
+                .map_err(db::err)?;
+            let exe = exe.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+            let parent = path.parent().ok_or("Invalid autostart path")?;
+            std::fs::create_dir_all(parent).map_err(db::err)?;
+            let contents = format!(
+                "[Desktop Entry]\nType=Application\nName=NebulaTrack\nComment=Local activity and time management\nExec=\"{exe}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n"
+            );
+            std::fs::write(path, contents).map_err(db::err)?;
+        } else if path.exists() {
+            std::fs::remove_file(path).map_err(db::err)?;
+        }
+        return Ok(());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = enabled;
+        Err("Automatic launch is currently supported on Linux. This can be enabled in a later platform build.".into())
     }
 }
 fn finish_focus(c: &Connection, automatic: bool) -> Result<()> {

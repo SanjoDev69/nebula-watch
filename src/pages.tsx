@@ -102,7 +102,7 @@ export function WebHistory({boot,range,run,open}:Props){
  useEffect(()=>{let live=true;call<Row>('web_overview',{...range,search}).then(v=>{if(live)setData(v)}).catch(e=>setMessage(String(e)));return()=>{live=false}},[range.start,range.end,search,boot.web_tracking,tick]);
  async function importHistory(){try{const r=await run('web_import',{since:0});setMessage('Imported '+r.imported+' pages. '+r.skipped+' skipped.')}catch(e){setMessage(String(e))}}
  const total=data?.totals||{};
- return <><div className="page-heading"><div><div className="eyebrow">BROWSER ACTIVITY</div><h1>Web history</h1><p>Local page visits from the ActivityWatch web watcher. Browser durations overlap system usage.</p></div>
+ return <><div className="page-heading"><div><div className="eyebrow">BROWSER ACTIVITY</div><h1>Web history</h1><p>Local visits from the optional browser sensor or ActivityWatch. Browser time is separate from desktop totals.</p></div>
   <div className="toolbar"><button onClick={importHistory}><Upload size={15}/> Import recent history</button><button onClick={()=>open('tracking')}>Privacy settings</button></div></div>
  <div className="setup-banner"><Globe2 size={16}/><span>{boot.web_tracking?'Web history collection is on from its opt-in date.':'Page URLs are off. Enable them explicitly in tracking settings.'}</span></div>
  {message&&<p className="muted">{message}</p>}
@@ -116,11 +116,13 @@ export function WebHistory({boot,range,run,open}:Props){
 export function Settings({boot,open,run}:Props){
  return <><div className="page-heading"><div><div className="eyebrow">PREFERENCES</div><h1>Settings</h1><p>Control collection, integrations and local data.</p></div></div>
  <Panel title="Tracking & privacy" subtitle={boot.status}><div className="setting-row"><span><b>Activity collection</b><small>Only runs while NebulaTrack is open.</small></span><button onClick={()=>run('settings',{tracking:!boot.settings.tracking}).catch(()=>{})}>{boot.settings.tracking?<><Pause size={15}/> Pause</>:<><Play size={15}/> Start</>}</button></div>
+ <div className="setting-row"><span><b>Launch when I sign in</b><small>Open NebulaTrack automatically after you log in to Linux.</small></span><button aria-pressed={boot.settings.autostart} onClick={()=>run('settings',{autostart:!boot.settings.autostart}).catch(()=>{})}>{boot.settings.autostart?'On':'Off'}</button></div>
  <div className="setting-row"><span><b>Sensor and break settings</b><small>Choose source, title collection and break interval.</small></span><button onClick={()=>open('tracking')}>Configure</button></div>
  <div className="setting-row"><span><b>Application exclusions</b><small>Exclude apps in Applications → Edit.</small></span></div>
  <div className="setting-row"><span><b>Delete history</b><small>Remove sessions fully contained in the chosen range.</small></span><button className="danger" onClick={()=>open('deleteHistory')}>Delete history</button></div></Panel>
  <Panel title="Integrations"><div className="setting-row"><span><b>Dayframe / PC Ledger</b><small>Import a closed, checkpointed SQLite snapshot. Original files remain unchanged.</small></span>
  <label className="button"><Upload size={15}/> Import database<input hidden type="file" accept=".sqlite,.sqlite3,.db" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{if(f.size>20*1024*1024)throw new Error('Database exceeds 20 MB');await run('import_legacy',{bytes:Array.from(new Uint8Array(await f.arrayBuffer()))})}catch{}}}/></label></div>
+ <div className="setting-row"><span><b>Browser extension</b><small>Install the optional local extension for Chromium or Firefox to collect active page time. It starts off and skips private windows.</small></span><a className="button" href="https://github.com/SanjoDev69/NebulaTrack/tree/main/browser-extension" target="_blank" rel="noreferrer">Setup guide</a></div>
  <div className="setting-row"><span><b>ActivityWatch</b><small>Import the latest 1,000 window events per bucket.</small></span><button onClick={()=>run('import_aw').catch(()=>{})}><Upload size={15}/> Import</button></div>
  <div className="setting-row"><span><b>Local and hosted AI</b><small>Optional suggestions with explicit consent for hosted providers.</small></span><button onClick={()=>open('ai')}>Open assistant</button></div>
  <div className="setting-row"><span><b>Sensor guide</b><small>GNOME extension, X11 and ActivityWatch setup.</small></span><ShieldCheck size={20}/></div></Panel></>;

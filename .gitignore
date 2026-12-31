@@ -12,4 +12,6 @@ src-tauri/gen/
 *.AppImage
 *.deb
 *.log
+__pycache__/
+*.py[cod]
 .DS_Store

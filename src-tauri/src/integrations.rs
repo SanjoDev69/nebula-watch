@@ -848,3 +848,64 @@ pub fn import_web(c: &Connection, since: i64) -> Result<Value> {
     }
     Ok(json!({"imported":imported,"skipped":skipped}))
 }
+
+/// Import browser extension events queued by the native messaging host. The file is
+/// renamed before parsing so the host can continue appending without truncation races.
+pub fn import_browser_spool(c: &Connection, path: &std::path::Path, since: i64) -> Result<Value> {
+    if !path.exists() {
+        return Ok(json!({"imported":0,"skipped":0}));
+    }
+    let mut processing = path.to_path_buf();
+    processing.set_extension("processing");
+    if std::fs::rename(path, &processing).is_err() {
+        return Ok(json!({"imported":0,"skipped":0}));
+    }
+    let text = match std::fs::read_to_string(&processing) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = std::fs::remove_file(processing);
+            return Err(db::err(e));
+        }
+    };
+    let tx = c.unchecked_transaction().map_err(db::err)?;
+    let mut imported = 0;
+    let mut skipped = 0;
+    for line in text.lines().take(20_000) {
+        let Ok(e) = serde_json::from_str::<Value>(line) else {
+            skipped += 1;
+            continue;
+        };
+        let (Some(url), Some(title), Some(browser), Some(start), Some(end), Some(key)) = (
+            e["url"].as_str(),
+            e["title"].as_str(),
+            e["browser"].as_str(),
+            e["start"].as_i64(),
+            e["end"].as_i64(),
+            e["id"].as_str(),
+        ) else {
+            skipped += 1;
+            continue;
+        };
+        if e["private"] == true || end <= start || end - start > 120 || end <= since {
+            skipped += 1;
+            continue;
+        }
+        if save_web(
+            &tx,
+            browser,
+            url,
+            title,
+            start.max(since),
+            end,
+            "NebulaTrack browser extension",
+            &format!("nebula:{key}"),
+        )? {
+            imported += 1
+        } else {
+            skipped += 1
+        }
+    }
+    tx.commit().map_err(db::err)?;
+    let _ = std::fs::remove_file(processing);
+    Ok(json!({"imported":imported,"skipped":skipped}))
+}

@@ -12,7 +12,7 @@ export type Overview = {
 export type Bootstrap = {
  apps:Row[];categories:Row[];projects:Row[];assignments:Row[];labels:Row[];tasks:Row[];
  events:Row[];feeds:Row[];focus:Row[];run:Row[];notices:Row[];dashboards:Row[];steam:Row[];
- web_tracking:boolean;settings:{tracking:boolean;source:string;title_tracking:boolean;break_minutes:string;idle_seconds:string;daily_focus_goal:number;autostart:boolean};
+ web_tracking:boolean;settings:{tracking:boolean;source:string;title_tracking:boolean;break_minutes:string;idle_seconds:string;daily_focus_goal:number;background_service:boolean;autostart:boolean};
  status:string;
 };
 export type Widget = {id:string;title:string;type:'donut'|'nested'|'bar'|'stacked'|'line'|'area'|'table';app?:number;project?:number;category?:number;apps?:number[];projects?:number[];categories?:number[];custom?:[string,string];preset?:Preset};

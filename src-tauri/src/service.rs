@@ -40,10 +40,11 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
                "dashboards":db::rows(c,"SELECT * FROM dashboards ORDER BY name",[])?,
                "steam":db::rows(c,"SELECT * FROM steam_stats ORDER BY minutes DESC",[])?,
                "feeds":db::rows(c,"SELECT id,name,updated,last_error FROM calendar_feeds ORDER BY name",[])?,
-               "settings":{"tracking":db::setting(c,"tracking")=="true","source":db::setting(c,"source"),"title_tracking":db::setting(c,"title_tracking")=="true","break_minutes":db::setting(c,"break_minutes"),"idle_seconds":db::setting(c,"idle_seconds"),"daily_focus_goal":db::setting(c,"daily_focus_goal").parse::<i64>().unwrap_or(60),"autostart":autostart_enabled()},
+               "settings":{"tracking":db::setting(c,"tracking")=="true","source":db::setting(c,"source"),"title_tracking":db::setting(c,"title_tracking")=="true","break_minutes":db::setting(c,"break_minutes"),"idle_seconds":db::setting(c,"idle_seconds"),"daily_focus_goal":db::setting(c,"daily_focus_goal").parse::<i64>().unwrap_or(60),"background_service":db::setting(c,"background_service")=="true","autostart":autostart_enabled()},
                "web_tracking":db::setting(c,"web_tracking")=="true",
         "status":m.status.lock().map(|s|s.clone()).unwrap_or_default()
               })),
+        "background_service" => set_background_service(c, p["enabled"].as_bool().unwrap_or(false)),
         "sensor_health" => sensor_health(c, m),
         "backup_export" => backup_export(c),
         "backup_restore" => backup_restore(c, p["text"].as_str().ok_or("Backup file is empty")?),
@@ -433,12 +434,106 @@ pub fn action(c: &Connection, m: &Monitor, op: &str, p: Value) -> Result<Value> 
     }
 }
 
+fn set_background_service(c: &Connection, enabled: bool) -> Result<Value> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (c, enabled);
+        return Err(
+            "Background collection currently requires Linux with systemd user services".into(),
+        );
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let home = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .ok_or("Home directory unavailable")?;
+        let unit_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"))
+            .join("systemd/user");
+        let unit_path = unit_dir.join("nebulatrack.service");
+        if enabled {
+            let image = std::env::var_os("APPIMAGE")
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_file())
+                .unwrap_or_else(|| home.join("Projects/NebulaTrack/NebulaTrack.AppImage"));
+            if !image.is_file() {
+                return Err(format!(
+                    "Cannot find NebulaTrack AppImage at {}",
+                    image.display()
+                ));
+            }
+            let escaped = image
+                .to_string_lossy()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"");
+            std::fs::create_dir_all(&unit_dir).map_err(db::err)?;
+            let contents = format!("[Unit]\nDescription=NebulaTrack background activity collector\nAfter=default.target\n\n[Service]\nType=simple\nExecStartPre=/usr/bin/sleep 3\nExecStart=\"{escaped}\" --appimage-extract-and-run --background\nRestart=on-failure\nRestartSec=3\n\n[Install]\nWantedBy=default.target\n");
+            std::fs::write(&unit_path, contents).map_err(db::err)?;
+            db::set(c, "background_service", "true")?;
+            let output = std::process::Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .output()
+                .map_err(db::err)?;
+            if !output.status.success() {
+                db::set(c, "background_service", "false")?;
+                return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+            }
+            let output = std::process::Command::new("systemctl")
+                .args(["--user", "enable", "nebulatrack.service"])
+                .output()
+                .map_err(db::err)?;
+            if !output.status.success() {
+                db::set(c, "background_service", "false")?;
+                return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+            }
+            let output = std::process::Command::new("systemctl")
+                .args(["--user", "start", "--no-block", "nebulatrack.service"])
+                .output()
+                .map_err(db::err)?;
+            if !output.status.success() {
+                let _ = std::process::Command::new("systemctl")
+                    .args(["--user", "disable", "nebulatrack.service"])
+                    .status();
+                db::set(c, "background_service", "false")?;
+                return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+            }
+            Ok(
+                json!({"enabled":true,"message":"Background collection is starting. NebulaTrack will close in a moment; tracking continues and starts at login."}),
+            )
+        } else {
+            let output = std::process::Command::new("systemctl")
+                .args(["--user", "disable", "--now", "nebulatrack.service"])
+                .output()
+                .map_err(db::err)?;
+            if !output.status.success() && unit_path.exists() {
+                return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+            }
+            let _ = std::fs::remove_file(&unit_path);
+            let _ = std::process::Command::new("systemctl")
+                .args(["--user", "daemon-reload"])
+                .status();
+            db::set(c, "background_service", "false")?;
+            Ok(
+                json!({"enabled":false,"message":"Background collection is off. Foreground collection resumes now."}),
+            )
+        }
+    }
+}
+
 fn sensor_health(c: &Connection, m: &Monitor) -> Result<Value> {
-    let sensor_age = m
-        .sensor
-        .lock()
-        .ok()
-        .and_then(|s| s.as_ref().map(|(_, at)| at.elapsed().as_secs()));
+    let background = db::setting(c, "background_service") == "true";
+    let sensor_age = if background {
+        db::setting(c, "sensor_seen")
+            .parse::<i64>()
+            .ok()
+            .map(|seen| db::now().saturating_sub(seen).max(0) as u64)
+    } else {
+        m.sensor
+            .lock()
+            .ok()
+            .and_then(|s| s.as_ref().map(|(_, at)| at.elapsed().as_secs()))
+    };
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
